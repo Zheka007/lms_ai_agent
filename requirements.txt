@@ -3,3 +3,4 @@ truststore==0.10.5
 python-dotenv==1.2.4
 beautifulsoup4==4.15.0
 psycopg[binary]==3.3.7
+sentence-transformers==5.1.2
