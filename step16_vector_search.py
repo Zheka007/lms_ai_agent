@@ -25,14 +25,29 @@ index_name = "course_embeddings_hnsw_384_idx"
 model_sql = MODEL_NAME.replace("'", "''")
 with conn.cursor() as cur:
     cur.execute(
+        "SELECT count(*) FROM course_embeddings WHERE model = %s",
+        (MODEL_NAME,),
+    )
+    embedding_count = cur.fetchone()[0]
+    if not embedding_count:
+        raise RuntimeError(
+            f"Для модели {MODEL_NAME!r} нет эмбеддингов. "
+            "Сначала запустите step15_course_embeddings.py."
+        )
+
+    cur.execute(
         f"""
         CREATE INDEX IF NOT EXISTS {index_name}
         ON course_embeddings
         USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+        WITH (m = 16, ef_construction = 64)
         WHERE model = '{model_sql}'
         """,
     )
     conn.commit()
+
+    # Повышает качество поиска во время выполнения запроса.
+    cur.execute("SET hnsw.ef_search = 40")
 
 model = SentenceTransformer(MODEL_NAME)
 questions = [
