@@ -2,11 +2,16 @@
 
 import json
 import os
+import sys
 
 from dotenv import load_dotenv
 import requests
 
 load_dotenv()
+
+# В Windows названия курсов могут содержать символы, которых нет в cp1251.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # 0 означает обработать все курсы. Ограничение можно задать через .env.
 API_LIMIT = int(os.getenv("DESCRIPTION_API_LIMIT", "10"))
