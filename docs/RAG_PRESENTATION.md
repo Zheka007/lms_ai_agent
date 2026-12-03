@@ -94,19 +94,19 @@ RAG — Retrieval-Augmented Generation, генерация с опорой на 
 
 ```powershell
 # Обычный RAG
-& .\.venv\Scripts\python.exe .\step18_course_agent.py
+& .\.venv\Scripts\python.exe -m agent.chat
 
 # GraphRAG
-& .\.venv\Scripts\python.exe .\step20_graph_rag.py
+& .\.venv\Scripts\python.exe -m agent.graph_search
 ```
 
 Каждый скрипт запрашивает один вопрос и печатает итоговый ответ. Для сравнения режимов лучше использовать тематический вопрос, например «Предложи три курса по авиационным двигателям со ссылками». При запросе точного названия агент может выбрать общий инструмент SQL-поиска в обоих режимах, поэтому одинаковый ответ в таком примере сам по себе ничего не говорит о пользе графа.
 
 ## Где смотреть реализацию
 
-- [step15_course_embeddings.py](step15_course_embeddings.py) — подготовка текстов и вычисление векторов.
-- [step17_course_search_tools.py](step17_course_search_tools.py) — поиск по фильтрам, точным названиям и гибридный поиск.
-- [step18_course_agent.py](step18_course_agent.py) — вызовы инструментов и генерация ответа.
-- [step19_search_evaluation.py](step19_search_evaluation.py) — проверка точных названий и сквозной прогон агента.
-- [step20_graph_rag.py](step20_graph_rag.py) — расширение по связям, ранжирование и запуск GraphRAG-агента.
-- [step21_course_topics.sql](step21_course_topics.sql) — правила привязки курсов к темам.
+- [course_embeddings.py](../scripts/course_embeddings.py) — подготовка текстов и вычисление векторов.
+- [search.py](../agent/search.py) — поиск по фильтрам, точным названиям и гибридный поиск.
+- [chat.py](../agent/chat.py) — вызовы инструментов и генерация ответа.
+- [evaluate_search.py](../experiments/evaluate_search.py) — проверка точных названий и сквозной прогон агента.
+- [graph_search.py](../agent/graph_search.py) — расширение по связям, ранжирование и запуск GraphRAG-агента.
+- [course_topics.sql](../sql/course_topics.sql) — правила привязки курсов к темам.

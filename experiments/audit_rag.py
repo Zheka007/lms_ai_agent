@@ -3,8 +3,8 @@ import json
 import time
 from pathlib import Path
 import numpy as np
-from step17_course_search_tools import MODEL_NAME, get_connection, get_embedding_model, semantic_search
-from step18_course_agent import MODEL
+from agent.search import MODEL_NAME, get_connection, get_embedding_model, semantic_search
+from agent.chat import MODEL
 
 
 def main():

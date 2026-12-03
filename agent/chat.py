@@ -8,7 +8,7 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
-from step17_course_search_tools import search_courses, semantic_search
+from agent.search import search_courses, semantic_search
 
 load_dotenv()
 

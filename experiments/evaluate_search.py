@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from step17_course_search_tools import get_connection
+from agent.search import get_connection
 
 
 def build_title_dataset():
@@ -38,8 +38,8 @@ def build_title_dataset():
 
 
 from time import perf_counter
-from step17_course_search_tools import semantic_search
-from step20_graph_rag import graph_search
+from agent.search import semantic_search
+from agent.graph_search import graph_search
 
 
 def main():
@@ -64,7 +64,7 @@ def main():
 def evaluate_agent():
     """Сквозной прогон реального агента; ответы требуют содержательной оценки."""
     import re
-    import step18_course_agent as agent
+    import agent.chat as agent
     questions = [
         "Найди курс Основы машинного обучения. Дай ссылку.",
         "Какие курсы помогут разобраться в термодинамике? Предложи не больше трёх.",

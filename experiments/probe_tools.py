@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import requests
-from step18_course_agent import MODEL, OLLAMA_URL, TOOLS
+from agent.chat import MODEL, OLLAMA_URL, TOOLS
 
 QUESTIONS = [
     "Найди курсы по самолетостроению в институте 7",

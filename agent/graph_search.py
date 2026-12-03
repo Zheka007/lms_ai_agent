@@ -1,6 +1,6 @@
 """Простой GraphRAG по связям курсов, институтов и преподавателей."""
 
-from step17_course_search_tools import (
+from agent.search import (
     MODEL_NAME,
     get_connection,
     get_embedding_model,
@@ -58,12 +58,22 @@ def graph_search(
                              FROM course_teachers
                              WHERE course_id = ANY(%s)
                          )
-                   ) AS shared_teachers
+                   ) AS shared_teachers,
+                   topic_link.shared_topic
             FROM courses AS c
             JOIN categories AS i ON i.id = c.institute_id
             JOIN course_embeddings AS e
               ON e.course_id = c.id AND e.model = %s
             LEFT JOIN course_teachers AS ct ON ct.course_id = c.id
+            CROSS JOIN LATERAL (
+                SELECT EXISTS (
+                    SELECT 1 FROM course_topics candidate
+                    JOIN course_topics seed ON seed.topic_id = candidate.topic_id
+                    WHERE candidate.course_id = c.id
+                      AND seed.course_id = ANY(%s)
+                      AND seed.course_id <> c.id
+                ) AS shared_topic
+            ) AS topic_link
             WHERE NOT c.is_archive
               AND (%s::text IS NULL OR c.level ILIKE %s)
               AND (%s::text IS NULL OR c.lang = %s)
@@ -74,18 +84,14 @@ def graph_search(
               ))
               AND (
                   c.id = ANY(%s)
-                  OR EXISTS (
-                      SELECT 1 FROM course_topics candidate
-                      JOIN course_topics seed ON seed.topic_id = candidate.topic_id
-                      WHERE candidate.course_id = c.id AND seed.course_id = ANY(%s)
-                  )
+                  OR topic_link.shared_topic
                   OR
                   c.institute_id IN (SELECT institute_id FROM courses WHERE id = ANY(%s))
                   OR ct.teacher_id IN (SELECT teacher_id FROM course_teachers WHERE course_id = ANY(%s))
               )
             GROUP BY c.id, c.fullname, c.shortname, c.url,
-                     c.lang, c.level, i.full_name, e.embedding
-            ORDER BY distance
+                     c.lang, c.level, i.full_name, e.embedding, topic_link.shared_topic
+            ORDER BY distance, c.id
             LIMIT %s
             """,
             (
@@ -93,6 +99,7 @@ def graph_search(
                 seed_ids,
                 seed_ids,
                 MODEL_NAME,
+                seed_ids,
                 level,
                 f"%{level}%",
                 lang,
@@ -101,7 +108,6 @@ def graph_search(
                 institute_pattern(institute) if institute else None,
                 teacher,
                 f"%{teacher}%",
-                seed_ids,
                 seed_ids,
                 seed_ids,
                 seed_ids,
@@ -121,10 +127,13 @@ def graph_search(
                 distance,
                 same_institute,
                 shared_teachers,
+                shared_topic,
             ) = row
             score = float(distance)
             score -= min(shared_teachers, 2) * 0.02
             score -= same_institute * 0.03
+            if shared_topic:
+                score -= 0.04
             neighbors.append(
                 {
                     "id": course_id,
@@ -159,7 +168,7 @@ def graph_search(
 
 
 if __name__ == "__main__":
-    from step18_course_agent import run_agent
+    from agent.chat import run_agent
 
     question = input("Ваш вопрос для GraphRAG: ").strip()
     if question:
