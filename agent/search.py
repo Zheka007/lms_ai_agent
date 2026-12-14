@@ -53,6 +53,7 @@ def search_courses(
     include_archive: bool = False,
     limit: int = 20,
     exact_title: bool = False,
+    include_details: bool = True,
 ) -> list[dict]:
     """Возвращает курсы по структурным фильтрам и словам в названии."""
     limit = max(1, min(limit, 100))
@@ -111,7 +112,7 @@ def search_courses(
                     "institute": institute,
                 }
             )
-        return add_descriptions(results)
+    return add_course_details(results) if include_details else results
 
 
 def semantic_search(
@@ -123,6 +124,7 @@ def semantic_search(
     teacher: str | None = None,
     limit: int = 5,
     model_name: str = MODEL_NAME,
+    include_details: bool = True,
 ) -> list[dict]:
     """Ищет курсы, близкие к вопросу пользователя по смыслу."""
     if not question.strip():
@@ -130,11 +132,12 @@ def semantic_search(
 
     limit = max(1, min(limit, 100))
     exact = search_courses(query=question, institute=institute, level=level,
-                           lang=lang, teacher=teacher, limit=limit, exact_title=True)
+                           lang=lang, teacher=teacher, limit=limit, exact_title=True,
+                           include_details=False)
     for item in exact:
         item["exact_title"] = True
     if len(exact) >= limit:
-        return exact
+        return add_course_details(exact) if include_details else exact
     model = get_embedding_model(model_name)
     query_vector = model.encode(
         question,
@@ -212,10 +215,11 @@ def semantic_search(
         results.sort(key=lambda item: (item["search_score"], item["id"]))
         exact_ids = {item["id"] for item in exact}
         results = exact + [item for item in results if item["id"] not in exact_ids]
-        return add_descriptions(results[:limit])
+    results = results[:limit]
+    return add_course_details(results) if include_details else results
 
 
-def add_descriptions(results):
+def add_course_details(results):
     if not results:
         return results
     with get_connection() as conn, conn.cursor() as cur:
@@ -226,15 +230,23 @@ def add_descriptions(results):
                         ELSE c.summary_text END,
                    CASE WHEN c.has_description THEN 'lms'
                         WHEN d.source = 'generated_draft' THEN 'generated_draft'
-                        ELSE 'lms_short' END
+                        ELSE 'lms_short' END,
+                   ARRAY(
+                       SELECT DISTINCT btrim(t.fullname)
+                       FROM course_teachers ct
+                       JOIN teachers t ON t.id = ct.teacher_id
+                       WHERE ct.course_id = c.id AND btrim(t.fullname) <> ''
+                       ORDER BY btrim(t.fullname)
+                   ) AS teachers
             FROM courses c LEFT JOIN course_descriptions d ON d.course_id=c.id
             WHERE c.id = ANY(%s)
         """, ([item["id"] for item in results],))
-        descriptions = {row[0]: row[1:] for row in cur.fetchall()}
+        details = {row[0]: row[1:] for row in cur.fetchall()}
     for item in results:
-        description, source = descriptions[item["id"]]
+        description, source, teachers = details[item["id"]]
         item["description"] = (description or "")[:1500]
         item["description_source"] = source
+        item["teachers"] = teachers
     return results
 
 

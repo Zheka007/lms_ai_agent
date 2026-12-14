@@ -8,6 +8,7 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
+from agent.answer import ANSWER_SCHEMA, course_for_model, render_answer
 from agent.search import search_courses, semantic_search
 
 load_dotenv()
@@ -18,6 +19,22 @@ OLLAMA_URL = os.getenv(
     "http://localhost:11434/v1/chat/completions",
 )
 MAX_TOOL_ROUNDS = 3
+DEFAULT_COURSE_LIMIT = 5
+MAX_COURSE_LIMIT = 20
+COUNT_WORDS = dict(zip(
+    "один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать "
+    "четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать двадцать".split(),
+    range(1, MAX_COURSE_LIMIT + 1),
+))
+COUNT_WORDS.update({"шести": 6, "семи": 7, "восьми": 8, "девяти": 9, "десяти": 10,
+                    "двадцати": 20})
+COURSE_COUNT = re.compile(
+    rf"\b(?:топ\s*[-–]?\s*(?P<top>\d{{1,3}})\b|"
+    rf"(?P<count>\d{{1,3}}|{'|'.join(COUNT_WORDS)})\s+"
+    r"(?:наиболее\s+)?(?:(?:подходящ|релевантн|лучш|разн|учебн)\w*\s+)?"
+    r"(?:курс(?:а|ов)?|вариант(?:а|ов)?|результат(?:а|ов)?)\b)",
+    re.IGNORECASE,
+)
 
 TOOLS = [
     {
@@ -34,7 +51,7 @@ TOOLS = [
                     "lang": {"type": ["string", "null"]},
                     "teacher": {"type": ["string", "null"]},
                     "include_archive": {"type": "boolean"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_COURSE_LIMIT},
                 },
                 "required": [],
             },
@@ -53,7 +70,7 @@ TOOLS = [
                     "level": {"type": ["string", "null"]},
                     "lang": {"type": ["string", "null"]},
                     "teacher": {"type": ["string", "null"]},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_COURSE_LIMIT},
                 },
                 "required": ["question"],
             },
@@ -67,7 +84,20 @@ TOOL_FUNCTIONS = {
 }
 
 
-def call_model(messages: list[dict[str, Any]], final=False) -> dict[str, Any]:
+def course_limit(question: str) -> int:
+    question = re.sub(r"\bинститут\w*\s*№?\s*\d+|№\s*\d+", "", question, flags=re.IGNORECASE)
+    match = COURSE_COUNT.search(question)
+    if not match:
+        return DEFAULT_COURSE_LIMIT
+    before = question[:match.start()]
+    if re.search(r"\b(?:для|на|после)\s*$", before, re.IGNORECASE) and match[0].lower().endswith((" курс", " курса")):
+        return DEFAULT_COURSE_LIMIT
+    amount = (match["top"] or match["count"]).lower()
+    value = int(amount) if amount.isdecimal() else COUNT_WORDS[amount]
+    return max(1, min(value, MAX_COURSE_LIMIT))
+
+
+def call_model(messages: list[dict[str, Any]], final=False, *, limit=DEFAULT_COURSE_LIMIT) -> dict[str, Any]:
     native_messages = json.loads(json.dumps(messages))
     for message in native_messages:
         for call in message.get("tool_calls") or []:
@@ -81,8 +111,9 @@ def call_model(messages: list[dict[str, Any]], final=False) -> dict[str, Any]:
             "messages": native_messages,
             "tools": [] if final else TOOLS,
             "think": False,
-            "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 600},
+            "options": {"temperature": 0.2, "num_ctx": 8192, "num_predict": min(1600, 160 + 80 * limit)},
             "stream": False,
+            **({"format": ANSWER_SCHEMA} if final else {}),
         },
         timeout=300,
     )
@@ -99,31 +130,38 @@ def call_model(messages: list[dict[str, Any]], final=False) -> dict[str, Any]:
 
 def run_agent(question: str, *, topic_search=None) -> str:
     """Обрабатывает вопрос пользователя и возвращает ответ с результатами поиска."""
+    limit = course_limit(question)
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": (
                 "Ты помощник по поиску университетских курсов. "
-                "Для тематических вопросов используй semantic_search. "
-                "Если просят найти конкретный курс, передавай его полное название без изменений в query инструмента search_courses. "
+                "Если просят найти курсы по теме, вызывай semantic_search. Например, для курсов по схемотехнике "
+                "в институте №2 используй question «схемотехника», institute «2». Сохраняй кириллицу исходного запроса. "
+                "Если просят найти курс по конкретному названию, передавай его без изменений в query инструмента search_courses. "
                 "Передавай level только если пользователь явно попросил ограничить уровень обучения. "
                 "Если в результатах есть курс с запрошенным названием, укажи его и ссылку прежде похожих вариантов. "
                 "Институт передавай номером или частью названия. "
                 "Не утверждай, что проверил номер курса обучения: такого фильтра нет. "
                 "Результаты поиска — кандидаты: проверяй соответствие названий вопросу. "
-                "Используй description для уточнения темы. generated_draft — предположение, "
-                "не подтверждённая программа курса; явно указывай это. "
-                "Если кандидаты не соответствуют вопросу, сообщи об этом. "
-                "Отвечай на русском языке. Используй инструменты для поиска, "
-                "не выдумывай курсы, характеристики и ссылки. "
-                "В ответе указывай название курса, институт и ссылку, если она есть."
+                "При пустом результате проверь написание запроса и выбранный инструмент перед итоговым ответом. "
+                'После поиска верни только JSON вида {"courses":[{"id":123,"evidence":"..."}]}. '
+                f"Включи до {limit} подходящих курсов из результатов в порядке поиска. "
+                "Разные id с одинаковым названием считаются отдельными курсами. "
+                "В evidence дословно скопируй из description именно этого курса короткий фрагмент "
+                "до 12 слов, который подтверждает связь с запросом. "
+                "Выбирай тематическую деталь: язык программирования, метод, практику или другой подходящий навык. "
+                "Если в описании такой детали нет или оно отсутствует, верни пустую строку в evidence. "
+                'Если подходящих курсов нет, верни {"courses":[]}.'
             ),
         },
         {"role": "user", "content": question},
     ]
 
+    catalog = {}
+    seen_requests = set()
     for _ in range(MAX_TOOL_ROUNDS):
-        data = call_model(messages)
+        data = call_model(messages, limit=limit)
         message = data["choices"][0]["message"]
         tool_calls = message.get("tool_calls") or []
         messages.append(message)
@@ -132,7 +170,10 @@ def run_agent(question: str, *, topic_search=None) -> str:
             if not any(item["role"] == "tool" for item in messages):
                 messages.append({"role": "user", "content": "Сначала проверь каталог инструментом поиска. Без проверки не перечисляй курсы."})
                 continue
-            return (message.get("content") or "Не удалось сформировать ответ.").strip()
+            answer = render_answer(message.get("content"), catalog)
+            if answer is not None:
+                return answer
+            break
 
         for tool_call in tool_calls:
             function = tool_call["function"]
@@ -150,6 +191,11 @@ def run_agent(question: str, *, topic_search=None) -> str:
                     arguments["question"] = question
                 if not re.search(r"\b(?:бакалавр|магистр|специалитет|аспирант)", question, re.IGNORECASE):
                     arguments.pop("level", None)
+                arguments["limit"] = limit
+                request_key = (name, json.dumps(arguments, sort_keys=True))
+                if request_key in seen_requests:
+                    raise ValueError("Этот поиск уже выполнен. Используй его результаты.")
+                seen_requests.add(request_key)
                 if name == "search_courses" and arguments.get("query"):
                     result = search_courses(**arguments, exact_title=True)
                     if not result:
@@ -161,6 +207,13 @@ def run_agent(question: str, *, topic_search=None) -> str:
             except (ValueError, TypeError) as error:
                 result = {"error": str(error)}
 
+            if isinstance(result, list):
+                for course in result:
+                    if len(catalog) == limit:
+                        break
+                    catalog.setdefault(course["id"], course)
+                result = [course_for_model(course) for course in result if course["id"] in catalog]
+
             messages.append(
                 {
                     "role": "tool",
@@ -169,11 +222,15 @@ def run_agent(question: str, *, topic_search=None) -> str:
                     "content": json.dumps(result, ensure_ascii=False, default=str),
                 }
             )
+        if len(catalog) == limit:
+            break
 
     if not any(item["role"] == "tool" for item in messages):
         return "Модель не выполнила поиск по каталогу. Подтверждённых результатов нет."
-    data = call_model(messages, final=True)
-    return (data["choices"][0]["message"].get("content") or "Не удалось сформировать ответ.").strip()
+    messages.append({"role": "user", "content": "Сформируй итог по найденным курсам в указанном формате JSON."})
+    data = call_model(messages, final=True, limit=limit)
+    answer = render_answer(data["choices"][0]["message"].get("content"), catalog)
+    return answer if answer is not None else "Не удалось сформировать ответ по результатам поиска."
 
 
 if __name__ == "__main__":

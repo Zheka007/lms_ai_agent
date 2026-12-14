@@ -6,7 +6,7 @@ from agent.search import (
     get_embedding_model,
     semantic_search,
     institute_pattern,
-    add_descriptions,
+    add_course_details,
 )
 
 
@@ -29,13 +29,14 @@ def graph_search(
         level=level,
         lang=lang,
         limit=seed_limit,
+        include_details=False,
     )
     if not seeds:
         return []
 
     exact = [seed for seed in seeds if seed.get("exact_title")]
     if len(exact) >= limit:
-        return exact[:limit]
+        return add_course_details(exact[:limit])
     seed_ids = [seed["id"] for seed in seeds]
     model = get_embedding_model(MODEL_NAME)
     query_vector = model.encode(question, normalize_embeddings=True).tolist()
@@ -164,7 +165,7 @@ def graph_search(
             results.append(result)
         if len(results) == limit:
             break
-    return add_descriptions(results)
+    return add_course_details(results)
 
 
 if __name__ == "__main__":
