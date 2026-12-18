@@ -11,6 +11,7 @@ from functools import lru_cache
 
 import psycopg
 from dotenv import load_dotenv
+from huggingface_hub import snapshot_download
 from sentence_transformers import SentenceTransformer
 
 load_dotenv()
@@ -28,12 +29,20 @@ def get_connection():
         dbname=os.getenv("PG_DB"),
         user=os.getenv("PG_USER"),
         password=os.getenv("PG_PASSWORD"),
+        connect_timeout=5,
     )
 
 
 @lru_cache(maxsize=3)
 def get_embedding_model(model_name):
-    return SentenceTransformer(model_name)
+    local_only = os.getenv("EMBEDDING_LOCAL_FILES_ONLY", "0") == "1"
+    if local_only and not os.path.isdir(model_name):
+        model_name = snapshot_download(model_name, local_files_only=True)
+    return SentenceTransformer(
+        model_name,
+        device=os.getenv("EMBEDDING_DEVICE", "cpu"),
+        local_files_only=local_only,
+    )
 
 
 def institute_pattern(value):

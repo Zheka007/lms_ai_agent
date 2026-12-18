@@ -12,7 +12,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
-def get_answer(question: str, mode: str, demo: bool) -> str:
+def get_answer(question: str, mode: str, demo: bool, on_progress=None) -> str:
     if demo:
         return (
             f"**Тестовый ответ · {mode}**\n\n"
@@ -26,9 +26,9 @@ def get_answer(question: str, mode: str, demo: bool) -> str:
     if mode == "GraphRAG":
         from agent.graph_search import graph_search
 
-        return run_agent(question, topic_search=graph_search)
+        return run_agent(question, topic_search=graph_search, on_progress=on_progress)
 
-    return run_agent(question)
+    return run_agent(question, on_progress=on_progress)
 
 
 st.set_page_config(page_title="LMS Assistant МАИ", layout="centered")
@@ -71,9 +71,9 @@ if question and question.strip():
     render_message("user", question)
 
     error = True
-    with st.spinner("Готовлю ответ…"):
+    with st.status("Загружаю модули агента…", expanded=False) as status:
         try:
-            answer = get_answer(question, mode, demo)
+            answer = get_answer(question, mode, demo, on_progress=lambda text: status.update(label=text))
             error = False
         except psycopg.OperationalError:
             answer = (
@@ -87,6 +87,12 @@ if question and question.strip():
         except requests.exceptions.HTTPError as exc:
             if exc.response is not None and exc.response.status_code == 404:
                 answer = "Ollama вернула ошибку 404. Проверьте адрес сервера и наличие модели AGENT_MODEL."
+            elif exc.response is not None and exc.response.status_code == 500:
+                answer = (
+                    "Ollama вернула ошибку 500 при обработке запроса. Проверьте server.log Ollama. "
+                    "Если журнал сообщает об ошибке CUDA, задайте OLLAMA_NUM_GPU=0 в .env "
+                    "для запуска на CPU и перезапустите интерфейс."
+                )
             else:
                 answer = "Ollama вернула ошибку. Проверьте журнал сервера и повторите запрос."
         except Exception:
@@ -95,6 +101,7 @@ if question and question.strip():
                 "Не удалось выполнить поиск. Проверьте настройки и журнал приложения "
                 "или включите демонстрационный режим."
             )
+        status.update(label="Ошибка" if error else "Ответ готов", state="error" if error else "complete")
 
     st.session_state.messages.append(("assistant", answer, error))
     render_message("assistant", answer, error)
